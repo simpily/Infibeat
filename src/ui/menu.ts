@@ -159,7 +159,7 @@ export async function renderLibrary(){
     const li = document.createElement('li');
     const item = document.createElement('button');
     item.className = 'lib-item';
-    const letters: Record<string,string> = { easy: 'E', normal: 'N', hard: 'H', expert: 'X' };
+    const letters: Record<string,string> = { easy: 'E', normal: 'N', hard: 'H', expert: 'X', insane: 'I', master: 'M' };
     const grades = Object.keys(DIFFS).map(k => {
       const a = readBest(bestKeyFor(r.name, r.duration, k, false)), b = readBest(bestKeyFor(r.name, r.duration, k, true));
       const best = !a ? b : !b ? a : (a.score >= b.score ? a : b);

@@ -8,7 +8,8 @@ Infibeat is a desktop app for macOS. Everything runs on your computer, and your 
 
 - **Charts from any song.** Onset detection, tempo and beat tracking, and a grid that understands 8ths, 16ths, triplets and swing.
 - **Vocal focus.** In songs with a singer, charts follow the sung syllables, and long sung notes become holds.
-- **Four difficulties.** Easy, Normal, Hard and Expert, with chords, holds and patterns that suit each level.
+- **Six difficulties.** Easy, Normal, Hard and Expert, plus Insane and Master for experienced players. Insane and Master are tuned per song to land near 6.5★ and 8★, using dense streams, jumps and hand chords.
+- **Star ratings that track real difficulty.** Stars come from a strain model in the style of osu!mania's classic calculator. It accounts for fast repeats in one lane, chords and holds, not just notes per second.
 - **Song library.** Songs and their analysis are saved on your computer, so they reopen instantly.
 - **Practice mode.**
   - Slow the song down (0.5×–1.0×) without changing its pitch.
@@ -54,7 +55,7 @@ To check a build from the command line, run `npm run build && npx electron scrip
 | Key | Action |
 | --- | --- |
 | D F J K | Hit lanes 1–4 (rebindable) |
-| 1–5 / ← → | Pick a difficulty (5 is your Custom chart) |
+| 1–7 / ← → | Pick a difficulty (the last one is your Custom chart) |
 | Enter | Play |
 | Esc | Pause, or go back |
 

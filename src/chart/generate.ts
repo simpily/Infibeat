@@ -18,15 +18,43 @@ export interface Chart { notes: ChartNote[]; nps: number; peak: number; stars: n
    are prioritised, long sung notes become holds, and the lanes follow the voice.
    Bars whose harmony + rhythm repeat an earlier bar reuse its lanes (choruses match). */
 export interface DiffDef { name: string; level: number; nps: number; minGap: number; jackGap: number; chord: number; chordGap: number;
-  triple: number; holdMin: number; holdDuring: string; alt: number; maxHold: number; color: string }
+  triple: number; holdMin: number; holdDuring: string; alt: number; maxHold: number; color: string;
+  /** Star rating to aim for: the note budget is scaled per song until the chart lands near it. */
+  target?: number;
+  /** Fill loud bars with grid notes when the song has too few onsets: 2 = 8ths, 4 = 16ths. */
+  fill?: number;
+  /** 0..1: how much the note budget ignores quiet/loud sections (1 = same density everywhere). */
+  flat?: number;
+  /** Weakest onset strength that can become a note (default 0.04). */
+  minS?: number }
 export const DIFFS: Record<string, DiffDef> = {
   easy:   {name:'Easy',   level:1, nps:1.4, minGap:0.34, jackGap:0.40, chord:0,    chordGap:9,    triple:0,    holdMin:1.0,  holdDuring:'none', alt:0,   maxHold:0.5,  color:'#5ef0a0'},
   normal: {name:'Normal', level:2, nps:2.5, minGap:0.19, jackGap:0.28, chord:0.05, chordGap:0.30, triple:0,    holdMin:0.9,  holdDuring:'none', alt:0.5, maxHold:0.45, color:'#4dd2ff'},
   hard:   {name:'Hard',   level:4, nps:4.3, minGap:0.115,jackGap:0.19, chord:0.10, chordGap:0.18, triple:0,    holdMin:0.75, holdDuring:'hand', alt:1.0, maxHold:0.35, color:'#ffb74d'},
-  expert: {name:'Expert', level:5, nps:6.8, minGap:0.075,jackGap:0.14, chord:0.15, chordGap:0.12, triple:0.03, holdMin:0.6,  holdDuring:'any',  alt:0.7, maxHold:0.35, color:'#ff4d8d'},
+  expert: {name:'Expert', level:5, nps:6.8, minGap:0.075,jackGap:0.14, chord:0.15, chordGap:0.12, triple:0.03, holdMin:0.6,  holdDuring:'any',  alt:0.7, maxHold:0.35, color:'#ff4d8d',
+           target:5},
+  insane: {name:'Insane', level:6, nps:8.5, minGap:0.07, jackGap:0.125,chord:0.24, chordGap:0.10, triple:0.05, holdMin:0.55, holdDuring:'any',  alt:0.8, maxHold:0.3,  color:'#e255ff',
+           target:6.5, fill:4, flat:0.35, minS:0.02},
+  master: {name:'Master', level:7, nps:11,  minGap:0.065,jackGap:0.115,chord:0.34, chordGap:0.085,triple:0.09, holdMin:0.5,  holdDuring:'any',  alt:0.9, maxHold:0.3,  color:'#ff3b3b',
+           target:8,   fill:4, flat:0.6,  minS:0},
 };
 
 export function generateChart(an: Analysis, diffKey: string, opts: { vocalFocus?: boolean } = {}): Chart {
+  const D = DIFFS[diffKey];
+  if(D.target == null) return buildChart(an, diffKey, opts, 1);
+  // Tiers with a star target: bisect the density multiplier. Stars rise with the multiplier until the
+  // song runs out of material, so this lands on the target or on the densest chart available.
+  let lo = 0.35, hi = 3.2, best = buildChart(an, diffKey, opts, 1);
+  const score = (c: Chart) => Math.abs(c.stars - D.target!) + (c.stars > D.target! + 0.3 ? 1 : 0);
+  for(let it = 0; it < 8; it++){
+    const m = Math.sqrt(lo*hi), c = buildChart(an, diffKey, opts, m);
+    if(score(c) < score(best)) best = c;
+    if(c.stars < D.target) lo = m; else hi = m;
+  }
+  return best;
+}
+
+function buildChart(an: Analysis, diffKey: string, opts: { vocalFocus?: boolean }, mult: number): Chart {
   const D = DIFFS[diffKey];
   let h = 0; for(const c of diffKey) h = (h*31 + c.charCodeAt(0)) | 0;
   const rng = mulberry32(an.seed ^ h);
@@ -57,10 +85,34 @@ export function generateChart(an: Analysis, diffKey: string, opts: { vocalFocus?
     }
     return v;
   };
-  const cands = an.events.filter(e => e.t > 0.3 && e.t < an.duration - 0.1 && (e.sNorm >= 0.04 || (VF && e.vocal)) && allowed(e))
+  const cands = an.events.filter(e => e.t > 0.3 && e.t < an.duration - 0.1 && (e.sNorm >= (D.minS ?? 0.04) || (VF && e.vocal)) && allowed(e))
     .map(e => ({...e, imp: importance(e)}));
   const bars = new Map();
   for(const e of cands){ const g = Math.floor((e.beat - an.downPhase)/4); if(!bars.has(g)) bars.set(g, []); bars.get(g).push(e); }
+  // grid fill (top tiers): in loud bars, empty 8th/16th slots become low-priority candidates, so songs
+  // with sparse onsets can still carry dense streams. Real onsets always win the budget first.
+  if(D.fill){
+    const taken = new Set<string | number>(an.events.map(e => e.key));
+    const slots = an.tripletFeel ? [0, 4, 8] : D.fill >= 4 ? [0, 3, 6, 9] : [0, 6];
+    const first = Math.floor((B.findIndex(b => b > 0.3) - an.downPhase) / 4), last = Math.floor((locateBeat(B, an.duration - 0.2) - an.downPhase) / 4);
+    for(let g = Math.max(0, first); g <= last; g++){
+      for(let k = 0; k < 4; k++){
+        const bi = g*4 + an.downPhase + k, L = beatLenAt(bi);
+        for(const p12 of slots){
+          const key = bi*12 + p12, t = beatAt(bi) + p12/12*L;
+          if(taken.has(key) || t < 0.3 || t > an.duration - 0.2) continue;
+          const I = an.intensityAt(t);
+          if(I < 0.25) continue;
+          const level = p12 === 0 ? 1 : p12 === 6 ? 2 : (p12 === 4 || p12 === 8) ? 3 : 4;
+          const w = level === 1 ? (k === 0 ? 1 : k === 2 ? 0.85 : 0.75) : level === 2 ? 0.5 : level === 3 ? 0.42 : 0.3;
+          const ev = { t, rawT: t, beat: bi, p12, level, barPos: k, w, key, s: 0, sNorm: 0.05, band: level <= 2 ? 0 : 2,
+                       bl: 0, bm: 0, bh: 0, pitch: null, sustain: 0, vocal: false, fill: true, imp: 0.012 * (0.3 + 0.7*w) * I };
+          if(!bars.has(g)) bars.set(g, []);
+          bars.get(g).push(ev);
+        }
+      }
+    }
+  }
   const acc: any[] = [];
   const insAt = t => { let lo=0, hi=acc.length; while(lo<hi){ const m=(lo+hi)>>1; if(acc[m].t<t) lo=m+1; else hi=m; } return lo; };
   let carry = 0;
@@ -68,7 +120,8 @@ export function generateChart(an: Analysis, diffKey: string, opts: { vocalFocus?
     const evs = bars.get(g);
     const b0 = beatAt(g*4 + an.downPhase), b1 = beatAt(g*4 + an.downPhase + 4);
     const barDur = b1 > b0 ? b1 - b0 : 4*an.beat;
-    const exact = D.nps * barDur * (0.3 + 0.95*an.intensityAt((b0+b1)/2)) + carry;
+    const I = an.intensityAt((b0+b1)/2), flat = D.flat ?? 0;
+    const exact = D.nps * mult * barDur * ((1 - flat)*(0.3 + 0.95*I) + flat*(0.8 + 0.4*I)) + carry;
     let budget = Math.max(0, Math.round(exact));
     carry = clamp(exact - budget, -1, 1);
     if(!budget && evs.some(e => (e.level === 1 && e.sNorm > 0.5) || (VF && e.vocal))) budget = 1;
@@ -103,7 +156,11 @@ export function generateChart(an: Analysis, diffKey: string, opts: { vocalFocus?
          an.intensityAt(s.t + 0.5) - an.intensityAt(s.t - 3) > 0.18){ s.accent *= 2; lastBoost = s.t; }   // section drop
     }
     const sorted = steps.map(s=>s.accent).sort((a,b)=>a-b);
-    const thr = quantile(sorted, 1 - D.chord), thr3 = D.triple ? quantile(sorted, 1 - D.triple) : Infinity;
+    // calibrated tiers get more chords as well as more notes: on slow songs chords are where the extra
+    // difficulty has to come from, since even a full 16th grid is only ~6 notes/s at 95 BPM
+    const cm = D.target != null ? Math.pow(Math.max(1, mult), 0.8) : 1;
+    const chordFrac = Math.min(0.65, D.chord*cm), tripleFrac = Math.min(0.22, D.triple*cm);
+    const thr = quantile(sorted, 1 - chordFrac), thr3 = tripleFrac ? quantile(sorted, 1 - tripleFrac) : Infinity;
     steps.forEach((s, i) => {
       const gp = i ? s.t - steps[i-1].t : 9, gn = i+1 < steps.length ? steps[i+1].t - s.t : 9;
       if(s.accent >= thr && gp >= D.chordGap && gn >= D.chordGap) s.n = s.accent >= thr3 ? 3 : 2;
@@ -255,13 +312,40 @@ export function generateChart(an: Analysis, diffKey: string, opts: { vocalFocus?
   return { ...chartStats(notes), notes, vocalFocus: VF };
 }
 
-/** Density-based difficulty numbers, shared by generated and hand-edited charts. */
+/** Difficulty numbers shared by generated and hand-edited charts.
+ *  Stars come from a strain model in the style of osu!mania's classic calculator: every note adds to a
+ *  per-column strain (fast jacks) and an overall strain (density, chords), both decaying over time; the
+ *  hardest 0.4 s sections dominate the total. Scaled so Easy ≈ 1★, Expert ≈ 5★ and 8★ is dense
+ *  jumpstream play (roughly 2.3 × osu!mania's classic rating − 0.75). */
 export function chartStats(notes: ChartNote[]){
   const dur = notes.length ? Math.max(1, notes[notes.length-1].t - notes[0].t) : 1;
   const nps = notes.length / dur;
   let peak = 0;
   for(let i=0,j=0;i<notes.length;i++){ while(notes[i].t - notes[j].t > 4) j++; peak = Math.max(peak, (i-j+1)/4); }
-  const stars = Math.min(10, nps*0.75 + peak*0.35);
+  const sr = strainRating(notes);
+  const stars = notes.length ? clamp(2.3*sr - 0.75, 0.1, 10) : 0;
   return { nps, peak, stars, holds: notes.filter(n => n.end).length };
 }
 
+function strainRating(notes: ChartNote[]){
+  const ns = [...notes].sort((a, b) => a.t - b.t || a.lane - b.lane);
+  if(!ns.length) return 0;
+  const indiv = [0, 0, 0, 0], holdEnd = [-1, -1, -1, -1], SEC = 0.4, peaks: number[] = [];
+  let overall = 0, prevT = ns[0].t, secEnd = ns[0].t + SEC, peak = 0;
+  for(const n of ns){
+    const dt = Math.max(0, n.t - prevT); prevT = n.t;
+    while(n.t > secEnd){ peaks.push(peak); peak = 0; secEnd += SEC; }
+    const di = Math.pow(0.125, dt), dov = Math.pow(0.3, dt);
+    for(let c = 0; c < 4; c++) indiv[c] *= di;
+    overall *= dov;
+    let holdF = 1;                                       // hitting while holding another column is harder
+    for(let c = 0; c < 4; c++) if(c !== n.lane && holdEnd[c] > n.t + 0.001) holdF = 1.25;
+    indiv[n.lane] += 2*holdF; overall += holdF;
+    if(n.end != null) holdEnd[n.lane] = n.end;
+    peak = Math.max(peak, indiv[n.lane] + overall);
+  }
+  peaks.push(peak);
+  peaks.sort((a, b) => b - a);
+  let d = 0, w = 1; for(const p of peaks){ d += p*w; w *= 0.9; }
+  return d * 0.018;
+}

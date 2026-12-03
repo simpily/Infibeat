@@ -5,8 +5,8 @@ import { diffInfo, diffKeys, type Song } from '../ui/state';
 import type { Chart } from '../chart/generate';
 import { makeZip, type ZipEntry } from './zip';
 
-const OD: Record<string, number> = { easy: 5, normal: 6.5, hard: 7.5, expert: 8.5, custom: 7 };
-const HP: Record<string, number> = { easy: 6, normal: 7, hard: 7.5, expert: 8, custom: 7.5 };
+const OD: Record<string, number> = { easy: 5, normal: 6.5, hard: 7.5, expert: 8.5, insane: 9, master: 9.5, custom: 7 };
+const HP: Record<string, number> = { easy: 6, normal: 7, hard: 7.5, expert: 8, insane: 8.5, master: 9, custom: 7.5 };
 
 /** Split "Artist - Title" file names; otherwise the whole name is the title. */
 export function parseName(name: string){

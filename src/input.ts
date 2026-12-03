@@ -32,7 +32,7 @@ window.addEventListener('keydown', e => {
     // let focused controls (sliders, buttons, the practice toggle) handle their own keys
     if(target.closest && target.closest('input, button, summary, select') && /^(Enter|Space|Arrow)/.test(e.code)) return;
     const keys = diffKeys();
-    const idx = ['Digit1','Digit2','Digit3','Digit4','Digit5'].indexOf(e.code);
+    const idx = /^Digit[1-9]$/.test(e.code) ? +e.code.slice(5) - 1 : -1;
     if(idx >= 0 && idx < keys.length){ setSelDiff(keys[idx]); renderSelect(); }
     else if(e.code === 'ArrowRight' || e.code === 'ArrowLeft'){
       const i = keys.indexOf(selDiff) + (e.code === 'ArrowRight' ? 1 : -1);
