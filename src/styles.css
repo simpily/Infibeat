@@ -122,3 +122,4 @@ input[type=checkbox]{width:20px;height:20px;accent-color:var(--violet)}
 .ed-field select{font:inherit;color:var(--text);background:#ffffff0d;border:1px solid var(--line);border-radius:8px;padding:5px 6px}
 #edCv{flex:1;min-height:0;width:100%;display:block;outline:none;touch-action:none}
 .ed-help{margin:0;padding:8px 14px;font-size:12px;border-top:1px solid var(--line)}
+#skipAI{margin-top:14px}

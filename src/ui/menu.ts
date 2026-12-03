@@ -3,7 +3,7 @@ import { $, fmtTime } from '../core/util';
 import { settings } from '../core/settings';
 import { audioCtx, ensureAudio } from '../core/audio';
 import { analyzeBuffer } from '../workers/dsp';
-import { separateVocals, type SepProgress } from '../ml/separate';
+import { separateVocals, cancelSeparation, type SepProgress } from '../ml/separate';
 import { VOCAL_MODEL } from '../ml/model';
 import { hydrate, ANALYSIS_VERSION, type Analysis } from '../analysis/analyze';
 import { DIFFS, generateChart, chartStats, type Chart } from '../chart/generate';
@@ -41,22 +41,31 @@ function sepMessage(m: SepProgress){
   return [0.36 + 0.5*(m.p || 0), `Separating vocals with AI${m.backend === 'webgpu' ? ' (GPU)' : ''}… ${Math.round((m.p || 0)*100)}%`] as const;
 }
 
-/** Analyze a decoded song, optionally isolating the vocals with the ML model first. */
-export async function analyzeSong(buffer: AudioBuffer, useML: boolean): Promise<{ an: Analysis; mlError: string | null }>{
-  let stem: Float32Array | null = null, mlError: string | null = null;
+/** Analyze a decoded song, optionally isolating the vocals with the ML model first.
+ *  `mlSkipped` is true when the player pressed "Skip AI separation"; that isn't an error. */
+export async function analyzeSong(buffer: AudioBuffer, useML: boolean): Promise<{ an: Analysis; mlError: string | null; mlSkipped: boolean }>{
+  let stem: Float32Array | null = null, mlError: string | null = null, mlSkipped = false;
   if(useML){
+    const skip = $<HTMLButtonElement>('#skipAI');
+    skip.hidden = false; skip.disabled = false;
     try{
       setProgress(0.02, 'Preparing AI vocal separation…');
       stem = await separateVocals(buffer, m => { const [p, msg] = sepMessage(m); setProgress(p, msg); });
     }catch(err: any){
-      console.warn('AI vocal separation failed', err);
-      mlError = err && err.message ? err.message : String(err);
+      if(err && err.name === 'AbortError') mlSkipped = true;
+      else { console.warn('AI vocal separation failed', err); mlError = err && err.message ? err.message : String(err); }
     }
+    skip.hidden = true;
   }
   const base = stem ? 0.86 : 0;
   const an = await analyzeBuffer(buffer, (p, msg) => setProgress(base + (1 - base)*p, msg), stem);
-  return { an, mlError };
+  return { an, mlError, mlSkipped };
 }
+$<HTMLButtonElement>('#skipAI').onclick = e => {
+  (e.currentTarget as HTMLButtonElement).disabled = true;
+  setProgress(0, 'Skipping AI separation…');
+  cancelSeparation();
+};
 
 export function buildCharts(an: Analysis, custom?: SongData['custom']): Record<string, Chart>{
   const charts: Record<string, Chart> = {};

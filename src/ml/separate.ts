@@ -16,6 +16,16 @@ async function resample(chans: Float32Array[], from: number, to: number): Promis
   return chans.map((_, c) => out.getChannelData(c).slice());
 }
 
+// If the worker goes quiet for this long it is treated as stuck: a stalled download, a GPU that stopped
+// responding, a crashed engine. Separation reports progress after every ~6 s chunk of audio.
+const STALL_MS: Record<SepProgress['stage'], number> = { download: 60_000, verify: 60_000, load: 180_000, separate: 180_000 };
+let cancelCurrent: ((reason: string) => void) | null = null;
+
+/** Stop the separation in progress (if any); its promise rejects with an error whose name is 'AbortError'. */
+export function cancelSeparation(){ cancelCurrent?.('cancelled'); }
+
+function killWorker(){ if(worker){ worker.terminate(); worker = null; } }
+
 /** Mono vocal stem of `buf`, at the buffer's own sample rate and length. */
 export async function separateVocals(buf: AudioBuffer, onProgress: (p: SepProgress) => void): Promise<Float32Array>{
   const L0 = buf.getChannelData(0), R0 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L0;
@@ -24,15 +34,28 @@ export async function separateVocals(buf: AudioBuffer, onProgress: (p: SepProgre
   const id = nextId++;
   const vox44 = await new Promise<Float32Array>((res, rej) => {
     const w = worker!;
+    let timer = 0, stage: SepProgress['stage'] = 'load';
+    const arm = () => { clearTimeout(timer); timer = window.setTimeout(() => finish('stalled'), STALL_MS[stage]); };
+    const cleanup = () => { clearTimeout(timer); w.removeEventListener('message', onMsg); w.removeEventListener('error', onErr); cancelCurrent = null; };
+    const finish = (why: 'cancelled' | 'stalled' | 'crashed', detail?: string) => {
+      cleanup(); killWorker();   // a fresh worker next time; the cached model makes restarting cheap
+      const err = new Error(why === 'cancelled' ? 'Skipped' : why === 'stalled'
+        ? (stage === 'download' ? 'The model download stopped making progress. Check your connection and try again.' : 'The AI model stopped responding.')
+        : detail || 'The AI worker failed to start');
+      if(why === 'cancelled') err.name = 'AbortError';
+      rej(err);
+    };
     const onMsg = (e: MessageEvent) => {
       const m = e.data; if(m.id !== id) return;
-      if(m.stage){ onProgress(m); return; }
-      w.removeEventListener('message', onMsg); w.removeEventListener('error', onErr);
+      if(m.stage){ stage = m.stage; arm(); onProgress(m); return; }
+      cleanup();
       if(m.error) rej(new Error(m.error)); else res(m.result);
     };
-    const onErr = (e: ErrorEvent) => { w.removeEventListener('message', onMsg); w.removeEventListener('error', onErr); worker = null; w.terminate(); rej(new Error(e.message || 'The AI worker failed to start')); };
+    const onErr = (e: ErrorEvent) => finish('crashed', e.message);
+    cancelCurrent = why => finish(why as 'cancelled');
     w.addEventListener('message', onMsg);
     w.addEventListener('error', onErr);
+    arm();
     w.postMessage({ type: 'separate', id, L, R }, [L.buffer, R.buffer]);
   });
   const [vox] = await resample([vox44], VOCAL_MODEL.sampleRate, buf.sampleRate);
@@ -43,6 +66,7 @@ export async function modelIsCached(){
   try{ return !!(await (await caches.open(MODEL_CACHE)).match(VOCAL_MODEL.url)); }catch(e){ return false; }
 }
 export async function deleteModel(){
+  cancelSeparation();
   try{ await caches.delete(MODEL_CACHE); }catch(e){}
-  if(worker){ worker.terminate(); worker = null; }
+  killWorker();
 }

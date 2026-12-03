@@ -98,7 +98,8 @@ $('#aiBtn').onclick = async () => {
   $('#loadName').textContent = s.name;
   show('loading');
   try{
-    const { an, mlError } = await analyzeSong(s.buffer, true);
+    const { an, mlError, mlSkipped } = await analyzeSong(s.buffer, true);
+    if(mlSkipped){ show('select'); return; }
     if(mlError){ show('select'); $('#selErr').textContent = `AI vocal separation didn't work: ${mlError}`; return; }
     s.an = an;
     const custom = s.charts.custom;

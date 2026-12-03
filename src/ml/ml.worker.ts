@@ -6,8 +6,16 @@ import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url';
 import { demix } from './mdx';
 import { VOCAL_MODEL, MODEL_CACHE } from './model';
 
-ort.env.wasm.wasmPaths = { wasm: wasmUrl };
-ort.env.wasm.numThreads = (self as any).crossOriginIsolated ? Math.min(8, navigator.hardwareConcurrency || 4) : 1;
+// In the production build ONNX Runtime is bundled into this file, so its CPU threads ("em-pthread"
+// workers) load this same script. Inside those threads ONNX Runtime installs its own message handler
+// while importing; everything below must stay out of its way, or the threads never start and
+// creating the session hangs forever.
+const IS_ORT_THREAD = (self as any).name === 'em-pthread';
+
+if(!IS_ORT_THREAD){
+  ort.env.wasm.wasmPaths = { wasm: wasmUrl };
+  ort.env.wasm.numThreads = (self as any).crossOriginIsolated ? Math.min(8, navigator.hardwareConcurrency || 4) : 1;
+}
 
 const post = (msg: any, transfer: Transferable[] = []) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
 let session: ort.InferenceSession | null = null, backend = '';
@@ -59,10 +67,13 @@ const failCurrent = (err: any) => {
   post({ id: currentId, error: String(err && err.message || err || 'The AI model crashed') });
   currentId = -1; session = null;
 };
-self.addEventListener('unhandledrejection', e => failCurrent((e as PromiseRejectionEvent).reason));
-self.addEventListener('error', e => failCurrent((e as ErrorEvent).error || (e as ErrorEvent).message));
+if(!IS_ORT_THREAD){
+  self.addEventListener('unhandledrejection', e => failCurrent((e as PromiseRejectionEvent).reason));
+  self.addEventListener('error', e => failCurrent((e as ErrorEvent).error || (e as ErrorEvent).message));
+  self.onmessage = onMessage;
+}
 
-self.onmessage = async (e: MessageEvent) => {
+async function onMessage(e: MessageEvent){
   const m = e.data;
   currentId = m.id;
   try{
@@ -85,4 +96,4 @@ self.onmessage = async (e: MessageEvent) => {
     if(currentId === m.id) post({ id: m.id, error: String(err && err.message || err) });
   }
   if(currentId === m.id) currentId = -1;
-};
+}
