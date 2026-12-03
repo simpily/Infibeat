@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-03T09:32:22.887Z",
+        "reason": "Claude triage: index.html has no styles since the Vite restructure; type scale lives in src/styles.css (logo clamp 48-88px, titles 28-32px, body 14px)"
+      }
+    ]
+  }
+}

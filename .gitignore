@@ -4,3 +4,6 @@
 *.m4a
 *.ogg
 *.flac
+node_modules/
+dist/
+release/
